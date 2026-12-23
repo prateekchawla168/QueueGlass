@@ -1,0 +1,67 @@
+"""Launcher — starts the collector thread and the NiceGUI dashboard."""
+
+import argparse
+import os
+import sys
+import threading
+
+from slurmanalytics import getSlurmData, liveDashboard
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--target", required=True, help="SSH target, e.g. user@cluster-hostname"
+    )
+    parser.add_argument("--cache-dir", default="cached")
+    parser.add_argument(
+        "--interval", type=int, default=getSlurmData.DEFAULT_INTERVAL
+    )
+    parser.add_argument("--days", type=int, default=getSlurmData.DEFAULT_DAYS)
+    parser.add_argument(
+        "--full-every", type=int, default=getSlurmData.DEFAULT_FULL_EVERY
+    )
+    parser.add_argument(
+        "--timeout", type=int, default=getSlurmData.DEFAULT_TIMEOUT
+    )
+    parser.add_argument("--port", type=int, default=8080)
+    parser.add_argument("--address", default="127.0.0.1")
+    args = parser.parse_args(argv)
+
+    os.makedirs(args.cache_dir, exist_ok=True)
+    stop = threading.Event()
+
+    def run_collector():
+        try:
+            collector = getSlurmData.Collector(
+                target=args.target,
+                cache_dir=args.cache_dir,
+                interval=args.interval,
+                days=args.days,
+                full_every=args.full_every,
+                timeout=args.timeout,
+            )
+            collector.run(stop)
+        except Exception as exc:  # noqa: BLE001
+            print(f"collector stopped: {exc}", file=sys.stderr, flush=True)
+            stop.set()
+
+    collector_thread = threading.Thread(
+        target=run_collector, name="collector", daemon=True
+    )
+    collector_thread.start()
+
+    liveDashboard.configure(args.cache_dir)
+    print(f"dashboard: http://{args.address}:{args.port}", flush=True)
+    try:
+        liveDashboard.run(host=args.address, port=args.port)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        stop.set()
+        collector_thread.join(timeout=5)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
