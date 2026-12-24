@@ -1,6 +1,7 @@
 """Phase 7 — NiceGUI dashboard."""
 
 import argparse
+import math
 import sys
 from datetime import datetime
 
@@ -23,6 +24,7 @@ TEXT_COLOR = "#6b7280"
 AXIS_LINE = "#9ca3af"
 TOOLTIP_BG = "#1f2937"
 TOOLTIP_TEXT = "#f9fafb"
+DEFAULT_VIEW_DAYS = 30
 
 RUNNING_MEASURES = (
     ("Jobs", "jobs", "int", " jobs", "count"),
@@ -372,10 +374,25 @@ def dashboard_page():
             interval_input.value = interval
 
         was_max = days_slider.value >= days_slider.max
-        if days_slider.max != window_days:
-            days_slider.max = window_days
-            if was_max:
-                days_slider.value = window_days
+        now = datetime.now()
+        earliest = None
+        for job in jobs_all:
+            submit = parseData.parse_dt(job.get("submit_at"))
+            if submit is not None and (earliest is None or submit < earliest):
+                earliest = submit
+        if earliest is not None:
+            span_days = math.ceil((now - earliest).total_seconds() / 86400.0)
+        else:
+            span_days = 1
+        max_days = max(1, min(window_days, span_days))
+        if days_slider.max != max_days:
+            days_slider.max = max_days
+            if not state["ready"]:
+                days_slider.value = min(DEFAULT_VIEW_DAYS, max_days)
+            elif was_max:
+                days_slider.value = max_days
+        if days_slider.value > max_days:
+            days_slider.value = max_days
         days_label.text = f"Show last {int(days_slider.value)} days"
 
         options = filterData.filter_options(jobs_all)
@@ -384,7 +401,9 @@ def dashboard_page():
         accounts.set_options(options["accounts"])
 
         filters = {
-            "days": None if days_slider.value >= window_days else int(days_slider.value),
+            "days": None
+            if days_slider.value >= days_slider.max
+            else int(days_slider.value),
             "partitions": partitions.value or [],
             "states": states.value or [],
             "accounts": accounts.value or [],

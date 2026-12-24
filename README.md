@@ -55,7 +55,7 @@ Options:
 | `--target` | (required) | SSH target, e.g. `user@cluster-hostname` |
 | `--cache-dir` | `cached` | directory for the on-disk caches |
 | `--interval` | `30` | seconds between collector queries (min 10, max 3600) |
-| `--days` | `365` | accounting window queried with `sacct -S now-<days>days` |
+| `--days` | `3650` | accounting window queried with `sacct -S now-<days>days` |
 | `--full-every` | `60` | every Nth cycle does a full-window reconcile |
 | `--timeout` | `600` | ssh command timeout in seconds |
 | `--port` | `8080` | dashboard port |
