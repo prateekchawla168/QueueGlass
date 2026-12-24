@@ -26,7 +26,23 @@ def main(argv=None):
     )
     parser.add_argument("--port", type=int, default=8080)
     parser.add_argument("--address", default="127.0.0.1")
+    parser.add_argument(
+        "--ssh-login",
+        action="store_true",
+        help="authenticate interactively first and keep a ControlMaster open",
+    )
     args = parser.parse_args(argv)
+
+    if args.ssh_login:
+        try:
+            getSlurmData.prime_ssh(args.target)
+        except RuntimeError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 1
+        print(
+            f"authenticated {args.target}; collector will reuse the ControlMaster",
+            flush=True,
+        )
 
     os.makedirs(args.cache_dir, exist_ok=True)
     stop = threading.Event()
