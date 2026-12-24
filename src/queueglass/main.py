@@ -68,10 +68,7 @@ def main(argv=None):
     collector_thread.start()
 
     liveDashboard.configure(args.cache_dir)
-    print(
-        f"dashboard: {liveDashboard.dashboard_url(args.address, args.port)}",
-        flush=True,
-    )
+    liveDashboard.print_dashboard_url(args.address, args.port)
     try:
         liveDashboard.run(host=args.address, port=args.port)
     except KeyboardInterrupt:

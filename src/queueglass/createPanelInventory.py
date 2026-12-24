@@ -1,24 +1,14 @@
 """Phase 5 — panel inventory, panel building and cached/panelInventory.h5."""
 
-import inspect
 import json
 import math
 import os
 import re
-import tempfile
-import warnings
 from datetime import datetime
 
 import pandas as pd
 
-try:
-    from tables.exceptions import PickleSecurityWarning
-except ImportError:
-    PickleSecurityWarning = None
-
 from queueglass import aggregateData, parseData
-
-_HAS_TRACK_TIMES = "track_times" in inspect.signature(pd.HDFStore.put).parameters
 
 INVENTORY_NAME = "panelInventory.h5"
 PANEL_LIMIT = 15
@@ -600,30 +590,7 @@ def _records(frame):
     return rows
 
 
-def _put_table(store, key, frame):
-    """Store a frame as a native PyTables table (no pickle)."""
-    if frame is None or len(frame) == 0:
-        return
-    frame = frame.copy()
-    for column in list(frame.columns):
-        series = frame[column]
-        if series.dtype == object or str(series.dtype) in ("str", "string"):
-            series = series.fillna("").astype(str)
-            if not (series != "").any():
-                frame = frame.drop(columns=[column])
-                continue
-            frame[column] = series
-    if len(frame.columns) == 0:
-        return
-    kwargs = {"format": "table"}
-    if _HAS_TRACK_TIMES:
-        kwargs["track_times"] = False
-    store.put(key, frame, **kwargs)
-
-
 def write_inventory(path, inventory, source_stamp):
-    directory = os.path.dirname(os.path.abspath(path))
-    parseData.ensure_private_dir(directory)
     dims_df = pd.DataFrame(
         [
             {
@@ -693,66 +660,34 @@ def write_inventory(path, inventory, source_stamp):
         },
         columns=META_COLUMNS,
     )
-    fd, tmp = tempfile.mkstemp(
-        prefix=".panelInventory-", suffix=".tmp", dir=directory
+    parseData.write_native_hdf5_tables(
+        path,
+        {
+            "dimensions": dims_df,
+            "measures": measures_df,
+            "panels": panels_df,
+            "values": values_df,
+            "meta": meta_df,
+        },
     )
-    os.close(fd)
-    try:
-        with warnings.catch_warnings():
-            # pandas pickles its column metadata into HDF5 node attrs; the table data
-            # itself is stored natively, so quiet the metadata-only warning.
-            if PickleSecurityWarning is not None:
-                warnings.filterwarnings(
-                    "ignore", category=PickleSecurityWarning
-                )
-            with pd.HDFStore(tmp, mode="w") as store:
-                _put_table(store, "dimensions", dims_df)
-                _put_table(store, "measures", measures_df)
-                _put_table(store, "panels", panels_df)
-                _put_table(store, "values", values_df)
-                _put_table(store, "meta", meta_df)
-        os.replace(tmp, path)
-    except BaseException:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-        raise
 
 
 def read_inventory(path):
     if not os.path.exists(path):
         return None
     try:
-        with pd.HDFStore(path, mode="r") as store:
-            keys = set(store.keys())
-            dims_df = (
-                store["dimensions"]
-                if "/dimensions" in keys
-                else pd.DataFrame(columns=DIM_COLUMNS)
-            )
-            measures_df = (
-                store["measures"]
-                if "/measures" in keys
-                else pd.DataFrame(columns=MEASURE_COLUMNS)
-            )
-            panels_df = (
-                store["panels"]
-                if "/panels" in keys
-                else pd.DataFrame(columns=PANEL_COLUMNS)
-            )
-            values_df = (
-                store["values"]
-                if "/values" in keys
-                else pd.DataFrame(columns=VALUE_COLUMNS)
-            )
-            meta_df = (
-                store["meta"]
-                if "/meta" in keys
-                else pd.DataFrame(columns=META_COLUMNS)
-            )
+        frames = parseData.read_native_hdf5_tables(
+            path, ("dimensions", "measures", "panels", "values", "meta")
+        )
     except OSError, ValueError, KeyError:
         return None
+    dims_df = frames.get("dimensions", pd.DataFrame(columns=DIM_COLUMNS))
+    measures_df = frames.get(
+        "measures", pd.DataFrame(columns=MEASURE_COLUMNS)
+    )
+    panels_df = frames.get("panels", pd.DataFrame(columns=PANEL_COLUMNS))
+    values_df = frames.get("values", pd.DataFrame(columns=VALUE_COLUMNS))
+    meta_df = frames.get("meta", pd.DataFrame(columns=META_COLUMNS))
 
     measures = _records(measures_df)
     for measure in measures:

@@ -9,7 +9,7 @@ from datetime import datetime
 
 from nicegui import app, ui
 from starlette.middleware.base import BaseHTTPMiddleware
-from starlette.responses import PlainTextResponse
+from starlette.responses import PlainTextResponse, RedirectResponse
 
 from queueglass import (
     aggregateData,
@@ -23,6 +23,7 @@ from queueglass import (
 CACHE_DIR = "cached"
 
 _AUTH_TOKEN = None
+_SESSION_TOKEN = None
 _AUTH_MIDDLEWARE_ADDED = False
 _AUTH_COOKIE = "queueglass_token"
 
@@ -34,6 +35,13 @@ def _ensure_token():
     return _AUTH_TOKEN
 
 
+def _ensure_session_token():
+    global _SESSION_TOKEN
+    if _SESSION_TOKEN is None:
+        _SESSION_TOKEN = secrets.token_urlsafe(24)
+    return _SESSION_TOKEN
+
+
 def auth_token():
     return _ensure_token()
 
@@ -42,29 +50,69 @@ def dashboard_url(host, port):
     return f"http://{host}:{port}/?token={_ensure_token()}"
 
 
+def print_dashboard_url(host, port, stream=None):
+    stream = sys.stdout if stream is None else stream
+    try:
+        interactive = stream.isatty()
+    except (AttributeError, OSError):
+        interactive = False
+    if interactive:
+        print(
+            f"dashboard: {dashboard_url(host, port)}",
+            file=stream,
+            flush=True,
+        )
+    else:
+        print(
+            f"dashboard: http://{host}:{port}/ (one-time login URL with "
+            "token requires an interactive terminal)",
+            file=stream,
+            flush=True,
+        )
+
+
+def _secret_matches(value, expected):
+    if not value or not expected:
+        return False
+    return hmac.compare_digest(
+        value.encode("utf-8"), expected.encode("utf-8")
+    )
+
+
 def _token_matches(value):
-    return bool(value) and hmac.compare_digest(value, _ensure_token())
+    return _secret_matches(value, _ensure_token())
+
+
+def _session_token_matches(value):
+    return _secret_matches(value, _SESSION_TOKEN)
 
 
 class _TokenAuthMiddleware(BaseHTTPMiddleware):
+    def __init__(self, app, dispatch=None):
+        super().__init__(app, dispatch=dispatch)
+        self._query_token_redeemed = False
+
     async def dispatch(self, request, call_next):
         query_token = request.query_params.get("token")
         cookie_token = request.cookies.get(_AUTH_COOKIE)
-        if not (_token_matches(query_token) or _token_matches(cookie_token)):
-            return PlainTextResponse(
-                "QueueGlass: unauthorized; open the URL with ?token= printed "
-                "in the terminal.",
-                status_code=401,
-            )
-        response = await call_next(request)
-        if _token_matches(query_token):
+        if _session_token_matches(cookie_token):
+            return await call_next(request)
+        if not self._query_token_redeemed and _token_matches(query_token):
+            self._query_token_redeemed = True
+            response = RedirectResponse("/", status_code=302)
             response.set_cookie(
                 _AUTH_COOKIE,
-                _ensure_token(),
+                _ensure_session_token(),
                 httponly=True,
                 samesite="strict",
+                secure=request.url.scheme == "https",
             )
-        return response
+            return response
+        return PlainTextResponse(
+            "QueueGlass: unauthorized; open the URL with ?token= printed "
+            "in the terminal.",
+            status_code=401,
+        )
 
 _PAYLOAD_CACHE = {"stamp": None, "payload": None}
 
@@ -72,7 +120,7 @@ TEXT_COLOR = "#6b7280"
 AXIS_LINE = "#9ca3af"
 TOOLTIP_BG = "#1f2937"
 TOOLTIP_TEXT = "#f9fafb"
-DEFAULT_VIEW_DAYS = 30
+DEFAULT_VIEW_JOBS = 31
 
 RUNNING_MEASURES = (
     ("Jobs", "jobs", "int", " jobs", "count"),
@@ -428,20 +476,32 @@ def dashboard_page():
 
         was_max = days_slider.value >= days_slider.max
         now = datetime.now()
-        earliest = None
+        stamps = []
         for job in jobs_all:
             submit = parseData.parse_dt(job.get("submit_at"))
-            if submit is not None and (earliest is None or submit < earliest):
-                earliest = submit
-        if earliest is not None:
-            span_days = math.ceil((now - earliest).total_seconds() / 86400.0)
+            if submit is not None:
+                stamps.append(submit)
+        stamps.sort(reverse=True)
+        if stamps:
+            span_days = math.ceil(
+                (now - stamps[-1]).total_seconds() / 86400.0
+            )
         else:
             span_days = 1
         max_days = max(1, min(window_days, span_days))
+        if len(stamps) >= DEFAULT_VIEW_JOBS:
+            default_days = math.ceil(
+                (now - stamps[DEFAULT_VIEW_JOBS - 1]).total_seconds()
+                / 86400.0
+            )
+            default_days = max(1, default_days)
+        else:
+            default_days = max_days
+        default_days = min(default_days, max_days)
         if days_slider.max != max_days:
             days_slider.max = max_days
             if not state["ready"]:
-                days_slider.value = min(DEFAULT_VIEW_DAYS, max_days)
+                days_slider.value = default_days
             elif was_max:
                 days_slider.value = max_days
         if days_slider.value > max_days:
@@ -615,9 +675,7 @@ def main(argv=None):
     parser.add_argument("--port", type=int, default=8080)
     args = parser.parse_args(argv)
     configure(args.cache_dir)
-    print(
-        f"dashboard: {dashboard_url(args.address, args.port)}", flush=True
-    )
+    print_dashboard_url(args.address, args.port)
     run(host=args.address, port=args.port)
     return 0
 

@@ -2,7 +2,6 @@
 
 import argparse
 import atexit
-import inspect
 import json
 import os
 import re
@@ -13,19 +12,11 @@ import sys
 import tempfile
 import threading
 import time
-import warnings
 from datetime import datetime, timedelta
 
 import pandas as pd
 
-try:
-    from tables.exceptions import PickleSecurityWarning
-except ImportError:
-    PickleSecurityWarning = None
-
 from queueglass import createPanelInventory, parseData
-
-_HAS_TRACK_TIMES = "track_times" in inspect.signature(pd.HDFStore.put).parameters
 
 MIN_INTERVAL = 10
 MAX_INTERVAL = 3600
@@ -234,6 +225,7 @@ def prime_ssh(target, persist=3600):
         "-o",
         f"ControlPersist={int(persist)}",
         "-f",
+        "--",
         target,
         "true",
     ]
@@ -262,6 +254,7 @@ def ssh_run(target, remote_cmd, timeout):
         "ControlPath=" + _ssh_control_path(),
         "-o",
         "ControlPersist=60",
+        "--",
         target,
         remote_cmd,
     ]
@@ -276,6 +269,7 @@ def ssh_run(target, remote_cmd, timeout):
     if proc.returncode != 0:
         lines = (proc.stderr or proc.stdout).strip().splitlines()
         detail = lines[-1] if lines else f"exit code {proc.returncode}"
+        detail = "".join(char for char in detail if char.isprintable())
         if "Permission denied" in detail:
             detail += (
                 " (authentication failed: load your key with `ssh-add` or "
@@ -385,30 +379,7 @@ def raw_path(cache_dir):
     return os.path.join(cache_dir, RAW_NAME)
 
 
-def _put_table(store, key, frame):
-    """Store a frame as a native PyTables table (no pickle)."""
-    if frame is None or len(frame) == 0:
-        return
-    frame = frame.copy()
-    for column in list(frame.columns):
-        series = frame[column]
-        if series.dtype == object or str(series.dtype) in ("str", "string"):
-            series = series.fillna("").astype(str)
-            if not (series != "").any():
-                frame = frame.drop(columns=[column])
-                continue
-            frame[column] = series
-    if len(frame.columns) == 0:
-        return
-    kwargs = {"format": "table"}
-    if _HAS_TRACK_TIMES:
-        kwargs["track_times"] = False
-    store.put(key, frame, **kwargs)
-
-
 def write_raw_backup(path, sacct_rows, squeue_rows, fields, meta):
-    directory = os.path.dirname(os.path.abspath(path))
-    parseData.ensure_private_dir(directory)
     sacct_df = (
         pd.DataFrame(sacct_rows, columns=list(fields)) if sacct_rows else None
     )
@@ -423,41 +394,21 @@ def write_raw_backup(path, sacct_rows, squeue_rows, fields, meta):
             "value": [json.dumps(value) for value in meta.values()],
         }
     )
-    fd, tmp = tempfile.mkstemp(
-        prefix=".slurmRawData-", suffix=".tmp", dir=directory
+    parseData.write_native_hdf5_tables(
+        path,
+        {"sacct": sacct_df, "squeue": squeue_df, "meta": meta_df},
     )
-    os.close(fd)
-    try:
-        with warnings.catch_warnings():
-            # pandas pickles its column metadata into HDF5 node attrs; the table data
-            # itself is stored natively, so quiet the metadata-only warning.
-            if PickleSecurityWarning is not None:
-                warnings.filterwarnings(
-                    "ignore", category=PickleSecurityWarning
-                )
-            with pd.HDFStore(tmp, mode="w") as store:
-                _put_table(store, "sacct", sacct_df)
-                _put_table(store, "squeue", squeue_df)
-                _put_table(store, "meta", meta_df)
-        os.replace(tmp, path)
-    except BaseException:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-        raise
 
 
 def read_raw_backup(path):
-    with pd.HDFStore(path, mode="r") as store:
-        keys = set(store.keys())
-        sacct_df = store["sacct"] if "/sacct" in keys else pd.DataFrame()
-        squeue_df = store["squeue"] if "/squeue" in keys else pd.DataFrame()
-        meta_df = (
-            store["meta"]
-            if "/meta" in keys
-            else pd.DataFrame(columns=["key", "value"])
-        )
+    frames = parseData.read_native_hdf5_tables(
+        path, ("sacct", "squeue", "meta")
+    )
+    sacct_df = frames.get("sacct", pd.DataFrame())
+    squeue_df = frames.get("squeue", pd.DataFrame())
+    meta_df = frames.get(
+        "meta", pd.DataFrame(columns=["key", "value"])
+    )
     meta = {}
     for _, row in meta_df.iterrows():
         value = row["value"]
@@ -534,6 +485,7 @@ class Collector:
         self.fields = None
         self.failures = 0
         self.payload = None
+        self._full_on_start = True
 
     @property
     def data_path(self):
@@ -610,9 +562,11 @@ class Collector:
         cycle = int(meta_prev.get("cycle") or 0)
         last_collect = parseData.parse_dt(meta_prev.get("last_collect_at"))
         full = (
-            payload is None
+            self._full_on_start
+            or payload is None
             or cycle == 0
             or last_collect is None
+            or int(meta_prev.get("days") or 0) != self.days
             or (cycle % self.full_every == 0)
         )
         if full:
@@ -718,6 +672,7 @@ class Collector:
             meta=meta,
         )
         parseData.write_payload(self.data_path, new_payload)
+        self._full_on_start = False
         try:
             createPanelInventory.refresh(self.cache_dir)
         except Exception as exc:  # noqa: BLE001

@@ -3,8 +3,13 @@
 import json
 import os
 import re
+import stat
 import tempfile
 from datetime import datetime
+
+import numpy as np
+import pandas as pd
+import tables
 
 DATA_NAME = "slurmData.json"
 
@@ -496,8 +501,115 @@ def ensure_private_dir(directory):
     os.makedirs(directory, mode=0o700, exist_ok=True)
     try:
         os.chmod(directory, 0o700)
-    except OSError:
-        pass
+    except OSError as exc:
+        raise PermissionError(
+            f"cannot secure cache directory: {directory}"
+        ) from exc
+
+    info = os.stat(directory)
+    if info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o700:
+        raise PermissionError(
+            "cache directory must be owned by the current user and be 0700: "
+            f"{directory}"
+        )
+
+
+def read_native_hdf5_tables(path, names):
+    frames = {}
+    try:
+        with tables.open_file(path, mode="r") as handle:
+            for name in names:
+                try:
+                    node = handle.get_node("/", name)
+                except tables.NoSuchNodeError:
+                    continue
+                if isinstance(node, tables.Group):
+                    raise ValueError(
+                        f"cache node /{name} uses the legacy pandas format"
+                    )
+                if not isinstance(node, tables.Table):
+                    raise ValueError(
+                        f"cache node /{name} is not a table"
+                    )
+
+                frame = pd.DataFrame.from_records(node.read())
+                frame = frame.drop(columns=["index"], errors="ignore")
+                for column in frame.columns:
+                    frame[column] = frame[column].map(
+                        lambda value: value.rstrip(b"\x00").decode("utf-8")
+                        if isinstance(value, (bytes, np.bytes_))
+                        else value
+                    )
+                frames[name] = frame
+    except (OSError, tables.HDF5ExtError) as exc:
+        raise ValueError(f"cannot read HDF5 cache: {path}") from exc
+    return frames
+
+
+def _write_native_table(handle, name, frame):
+    if frame is None or len(frame) == 0:
+        return
+    frame = frame.copy()
+    columns = []
+    arrays = []
+    for column in list(frame.columns):
+        series = frame[column]
+        if series.dtype == object or str(series.dtype) in ("str", "string"):
+            series = series.fillna("").astype(str)
+            if not (series != "").any():
+                continue
+            encoded = [value.encode("utf-8") for value in series]
+            width = max(1, max(len(value) for value in encoded))
+            columns.append((str(column), tables.StringCol(width)))
+            arrays.append(np.array(encoded, dtype=f"S{width}"))
+        elif series.dtype == bool:
+            columns.append((str(column), tables.BoolCol()))
+            arrays.append(series.to_numpy(dtype=bool))
+        elif np.issubdtype(series.dtype, np.integer):
+            if series.isna().any():
+                columns.append((str(column), tables.Float64Col()))
+                arrays.append(series.astype(float).to_numpy())
+            else:
+                columns.append((str(column), tables.Int64Col()))
+                arrays.append(series.to_numpy(dtype=np.int64))
+        elif np.issubdtype(series.dtype, np.floating):
+            columns.append((str(column), tables.Float64Col()))
+            arrays.append(series.to_numpy(dtype=float))
+        else:
+            series = series.fillna("").astype(str)
+            encoded = [value.encode("utf-8") for value in series]
+            width = max(1, max(len(value) for value in encoded))
+            columns.append((str(column), tables.StringCol(width)))
+            arrays.append(np.array(encoded, dtype=f"S{width}"))
+    if not columns:
+        return
+    table = handle.create_table("/", name, dict(columns))
+    by_name = {col: arr for (col, _atom), arr in zip(columns, arrays)}
+    dtype = np.dtype([(col, by_name[col].dtype) for col in table.colnames])
+    records = np.empty(len(frame), dtype=dtype)
+    for col in table.colnames:
+        records[col] = by_name[col]
+    table.append(records)
+
+
+def write_native_hdf5_tables(path, frames):
+    directory = os.path.dirname(os.path.abspath(path))
+    ensure_private_dir(directory)
+    fd, tmp = tempfile.mkstemp(
+        prefix=".queueglass-h5-", suffix=".tmp", dir=directory
+    )
+    os.close(fd)
+    try:
+        with tables.open_file(tmp, mode="w") as handle:
+            for name, frame in frames.items():
+                _write_native_table(handle, name, frame)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
 
 
 def data_path(cache_dir):
