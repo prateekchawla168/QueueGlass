@@ -15,14 +15,34 @@ charts from it.
 
 ## Install
 
+### Pixi (recommended)
+
 ```bash
 pixi install
 ```
 
+### uv
+
+```bash
+uv venv
+uv pip install -e .
+```
+
+Runtime dependencies are declared under `[tool.pixi.dependencies]`, so with uv
+they must be installed separately.
+
 ## Run
+
+### Pixi (recommended)
 
 ```bash
 pixi run queueglass --target user@cluster-hostname
+```
+
+### uv
+
+```bash
+uv run queueglass --target user@cluster-hostname
 ```
 
 This starts the collector thread and the dashboard on
@@ -55,21 +75,6 @@ Collector extras: `--once` runs a single cycle and exits; `--replay` re-runs
 parse and inventory on the last raw backup without touching SSH; `--no-queue`
 skips `squeue`.
 
-## Dashboard
-
-- **Collector** status (last collection time, staleness, error banner) and a
-  query-interval control that writes to the collector's control file; changes
-  take effect within a second.
-- **Filters**: partitions, states, accounts, job-name substring, failed only,
-  plus a `Show last N days` slider (active jobs are always kept).
-- **Formatting**: theme (`Auto` follows the system preference, or `Light` /
-  `Dark`); under *Advanced controls*: memory unit (`GiB`/`MiB`), decimals, and
-  duration style (`compact` / `clock` / `seconds`).
-- **Panels**: a dropdown of panels built from the fields present in the data
-  (dimension x measure combinations plus histograms of runtime, queue wait and
-  peak RSS). Selecting a panel renders an ECharts bar chart; memory bins and
-  axes follow the chosen memory unit.
-- The UI reloads automatically when the cache file changes.
 
 ## Development
 
@@ -85,4 +90,17 @@ And then, to format, run:
 ```bash
 pixi run format        # black src
 pixi run format-check  # black --check --diff src
+```
+
+### uv
+
+```bash
+uv pip install black
+```
+
+And then, to format, run:
+
+```bash
+uv run black src
+uv run black --check --diff src
 ```
