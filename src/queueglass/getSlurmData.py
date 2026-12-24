@@ -1,11 +1,13 @@
 """Phase 1 — query Slurm over SSH and own cached/slurmRawData.h5."""
 
 import argparse
+import atexit
 import inspect
 import json
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -172,17 +174,55 @@ WIDTHS = {
 
 
 def _ssh_control_dir():
-    path = os.path.join(tempfile.gettempdir(), "queueglass-ssh")
-    os.makedirs(path, exist_ok=True)
-    return path
+    global _SSH_CONTROL_DIR
+    if _SSH_CONTROL_DIR is None:
+        _SSH_CONTROL_DIR = tempfile.mkdtemp(prefix="queueglass-ssh-")
+        atexit.register(cleanup_ssh_control)
+    return _SSH_CONTROL_DIR
+
+
+def cleanup_ssh_control():
+    global _SSH_CONTROL_DIR
+    directory = _SSH_CONTROL_DIR
+    _SSH_CONTROL_DIR = None
+    if not directory:
+        return
+    control_path = os.path.join(directory, "cm-%C")
+    for target in list(_SSH_TARGETS):
+        try:
+            subprocess.run(
+                [
+                    "ssh",
+                    "-o",
+                    "BatchMode=yes",
+                    "-o",
+                    "ControlPath=" + control_path,
+                    "-O",
+                    "exit",
+                    "--",
+                    target,
+                ],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=2,
+            )
+        except (OSError, subprocess.SubprocessError):
+            pass
+    _SSH_TARGETS.clear()
+    shutil.rmtree(directory, ignore_errors=True)
 
 
 def _ssh_control_path():
     return os.path.join(_ssh_control_dir(), "cm-%C")
 
 
+_SSH_CONTROL_DIR = None
+_SSH_TARGETS = set()
+
+
 def prime_ssh(target, persist=3600):
     """Open an interactive ControlMaster that ssh_run() can reuse."""
+    _SSH_TARGETS.add(target)
     cmd = [
         "ssh",
         "-o",
@@ -209,6 +249,7 @@ def prime_ssh(target, persist=3600):
 
 
 def ssh_run(target, remote_cmd, timeout):
+    _SSH_TARGETS.add(target)
     cmd = [
         "ssh",
         "-o",
@@ -367,7 +408,7 @@ def _put_table(store, key, frame):
 
 def write_raw_backup(path, sacct_rows, squeue_rows, fields, meta):
     directory = os.path.dirname(os.path.abspath(path))
-    os.makedirs(directory, exist_ok=True)
+    parseData.ensure_private_dir(directory)
     sacct_df = (
         pd.DataFrame(sacct_rows, columns=list(fields)) if sacct_rows else None
     )
@@ -382,17 +423,29 @@ def write_raw_backup(path, sacct_rows, squeue_rows, fields, meta):
             "value": [json.dumps(value) for value in meta.values()],
         }
     )
-    tmp = path + ".tmp"
-    with warnings.catch_warnings():
-        # pandas pickles its column metadata into HDF5 node attrs; the table data
-        # itself is stored natively, so quiet the metadata-only warning.
-        if PickleSecurityWarning is not None:
-            warnings.filterwarnings("ignore", category=PickleSecurityWarning)
-        with pd.HDFStore(tmp, mode="w") as store:
-            _put_table(store, "sacct", sacct_df)
-            _put_table(store, "squeue", squeue_df)
-            _put_table(store, "meta", meta_df)
-    os.replace(tmp, path)
+    fd, tmp = tempfile.mkstemp(
+        prefix=".slurmRawData-", suffix=".tmp", dir=directory
+    )
+    os.close(fd)
+    try:
+        with warnings.catch_warnings():
+            # pandas pickles its column metadata into HDF5 node attrs; the table data
+            # itself is stored natively, so quiet the metadata-only warning.
+            if PickleSecurityWarning is not None:
+                warnings.filterwarnings(
+                    "ignore", category=PickleSecurityWarning
+                )
+            with pd.HDFStore(tmp, mode="w") as store:
+                _put_table(store, "sacct", sacct_df)
+                _put_table(store, "squeue", squeue_df)
+                _put_table(store, "meta", meta_df)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
 
 
 def read_raw_backup(path):
@@ -437,12 +490,21 @@ def read_interval(cache_dir, default=DEFAULT_INTERVAL):
 def write_interval(cache_dir, seconds):
     path = control_path(cache_dir)
     directory = os.path.dirname(os.path.abspath(path))
-    os.makedirs(directory, exist_ok=True)
+    parseData.ensure_private_dir(directory)
     value = max(MIN_INTERVAL, min(MAX_INTERVAL, int(seconds)))
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as handle:
-        json.dump({"interval": value}, handle)
-    os.replace(tmp, path)
+    fd, tmp = tempfile.mkstemp(
+        prefix=".queryControl-", suffix=".tmp", dir=directory
+    )
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump({"interval": value}, handle)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
     return value
 
 
@@ -750,7 +812,7 @@ def main(argv=None):
     )
     args = ap.parse_args(argv)
 
-    os.makedirs(args.cache_dir, exist_ok=True)
+    parseData.ensure_private_dir(args.cache_dir)
 
     if args.replay:
         replay(args.cache_dir)

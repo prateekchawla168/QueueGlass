@@ -5,7 +5,7 @@ import os
 import sys
 import threading
 
-from queueglass import getSlurmData, liveDashboard
+from queueglass import getSlurmData, liveDashboard, parseData
 
 
 def main(argv=None):
@@ -44,7 +44,7 @@ def main(argv=None):
             flush=True,
         )
 
-    os.makedirs(args.cache_dir, exist_ok=True)
+    parseData.ensure_private_dir(args.cache_dir)
     stop = threading.Event()
 
     def run_collector():
@@ -68,7 +68,10 @@ def main(argv=None):
     collector_thread.start()
 
     liveDashboard.configure(args.cache_dir)
-    print(f"dashboard: http://{args.address}:{args.port}", flush=True)
+    print(
+        f"dashboard: {liveDashboard.dashboard_url(args.address, args.port)}",
+        flush=True,
+    )
     try:
         liveDashboard.run(host=args.address, port=args.port)
     except KeyboardInterrupt:

@@ -5,6 +5,7 @@ import json
 import math
 import os
 import re
+import tempfile
 import warnings
 from datetime import datetime
 
@@ -622,7 +623,7 @@ def _put_table(store, key, frame):
 
 def write_inventory(path, inventory, source_stamp):
     directory = os.path.dirname(os.path.abspath(path))
-    os.makedirs(directory, exist_ok=True)
+    parseData.ensure_private_dir(directory)
     dims_df = pd.DataFrame(
         [
             {
@@ -692,19 +693,31 @@ def write_inventory(path, inventory, source_stamp):
         },
         columns=META_COLUMNS,
     )
-    tmp = path + ".tmp"
-    with warnings.catch_warnings():
-        # pandas pickles its column metadata into HDF5 node attrs; the table data
-        # itself is stored natively, so quiet the metadata-only warning.
-        if PickleSecurityWarning is not None:
-            warnings.filterwarnings("ignore", category=PickleSecurityWarning)
-        with pd.HDFStore(tmp, mode="w") as store:
-            _put_table(store, "dimensions", dims_df)
-            _put_table(store, "measures", measures_df)
-            _put_table(store, "panels", panels_df)
-            _put_table(store, "values", values_df)
-            _put_table(store, "meta", meta_df)
-    os.replace(tmp, path)
+    fd, tmp = tempfile.mkstemp(
+        prefix=".panelInventory-", suffix=".tmp", dir=directory
+    )
+    os.close(fd)
+    try:
+        with warnings.catch_warnings():
+            # pandas pickles its column metadata into HDF5 node attrs; the table data
+            # itself is stored natively, so quiet the metadata-only warning.
+            if PickleSecurityWarning is not None:
+                warnings.filterwarnings(
+                    "ignore", category=PickleSecurityWarning
+                )
+            with pd.HDFStore(tmp, mode="w") as store:
+                _put_table(store, "dimensions", dims_df)
+                _put_table(store, "measures", measures_df)
+                _put_table(store, "panels", panels_df)
+                _put_table(store, "values", values_df)
+                _put_table(store, "meta", meta_df)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
 
 
 def read_inventory(path):

@@ -42,8 +42,11 @@ pixi run queueglass --target user@cluster-hostname
 uv run queueglass --target user@cluster-hostname
 ```
 
-This starts the collector thread and the dashboard on
-<http://127.0.0.1:8080>. Press Ctrl-C to stop both.
+This starts the collector thread and the dashboard; the terminal prints the
+URL with a per-session auth token (e.g.
+`http://127.0.0.1:8080/?token=...`). Opening it sets a session cookie; requests
+without the token or cookie get HTTP 401. Press Ctrl-C to stop both and clean up
+the temporary SSH control directory.
 
 Options:
 

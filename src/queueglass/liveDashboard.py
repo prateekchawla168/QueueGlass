@@ -1,11 +1,15 @@
 """Phase 7 — NiceGUI dashboard."""
 
 import argparse
+import hmac
 import math
+import secrets
 import sys
 from datetime import datetime
 
-from nicegui import ui
+from nicegui import app, ui
+from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.responses import PlainTextResponse
 
 from queueglass import (
     aggregateData,
@@ -17,6 +21,50 @@ from queueglass import (
 )
 
 CACHE_DIR = "cached"
+
+_AUTH_TOKEN = None
+_AUTH_MIDDLEWARE_ADDED = False
+_AUTH_COOKIE = "queueglass_token"
+
+
+def _ensure_token():
+    global _AUTH_TOKEN
+    if _AUTH_TOKEN is None:
+        _AUTH_TOKEN = secrets.token_urlsafe(24)
+    return _AUTH_TOKEN
+
+
+def auth_token():
+    return _ensure_token()
+
+
+def dashboard_url(host, port):
+    return f"http://{host}:{port}/?token={_ensure_token()}"
+
+
+def _token_matches(value):
+    return bool(value) and hmac.compare_digest(value, _ensure_token())
+
+
+class _TokenAuthMiddleware(BaseHTTPMiddleware):
+    async def dispatch(self, request, call_next):
+        query_token = request.query_params.get("token")
+        cookie_token = request.cookies.get(_AUTH_COOKIE)
+        if not (_token_matches(query_token) or _token_matches(cookie_token)):
+            return PlainTextResponse(
+                "QueueGlass: unauthorized; open the URL with ?token= printed "
+                "in the terminal.",
+                status_code=401,
+            )
+        response = await call_next(request)
+        if _token_matches(query_token):
+            response.set_cookie(
+                _AUTH_COOKIE,
+                _ensure_token(),
+                httponly=True,
+                samesite="strict",
+            )
+        return response
 
 _PAYLOAD_CACHE = {"stamp": None, "payload": None}
 
@@ -41,6 +89,11 @@ def configure(cache_dir):
 
 
 def run(host="127.0.0.1", port=8080):
+    global _AUTH_MIDDLEWARE_ADDED
+    _ensure_token()
+    if not _AUTH_MIDDLEWARE_ADDED:
+        app.add_middleware(_TokenAuthMiddleware)
+        _AUTH_MIDDLEWARE_ADDED = True
     ui.run(
         host=host,
         port=port,
@@ -562,6 +615,9 @@ def main(argv=None):
     parser.add_argument("--port", type=int, default=8080)
     args = parser.parse_args(argv)
     configure(args.cache_dir)
+    print(
+        f"dashboard: {dashboard_url(args.address, args.port)}", flush=True
+    )
     run(host=args.address, port=args.port)
     return 0
 

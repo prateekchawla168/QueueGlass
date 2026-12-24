@@ -492,13 +492,21 @@ def apply_cycle(
 # ------------------------------------------------------------------------- store
 
 
+def ensure_private_dir(directory):
+    os.makedirs(directory, mode=0o700, exist_ok=True)
+    try:
+        os.chmod(directory, 0o700)
+    except OSError:
+        pass
+
+
 def data_path(cache_dir):
     return os.path.join(cache_dir, DATA_NAME)
 
 
 def write_payload(path, payload, compact=True):
     directory = os.path.dirname(os.path.abspath(path))
-    os.makedirs(directory, exist_ok=True)
+    ensure_private_dir(directory)
     fd, tmp = tempfile.mkstemp(
         prefix=".slurmData-", suffix=".tmp", dir=directory
     )
