@@ -17,6 +17,12 @@ queueglass = "queueglass.main:main"
 queueglass-collector = "queueglass.getSlurmData:main"
 queueglass-dashboard = "queueglass.liveDashboard:main"
 
+[project.optional-dependencies]
+docs = [
+    "properdocs>=1.6.7,<2",
+    "mkdocs-materialx>=10.2.3,<11",
+]
+
 [build-system]
 build-backend = "hatchling.build"
 requires = ["hatchling"]
@@ -45,8 +51,16 @@ nicegui = ">=2.0"
 [tool.pixi.feature.dev.dependencies]
 black = ">26.5"
 
+[tool.pixi.feature.docs.pypi-dependencies]
+properdocs = ">=1.6.7,<2"
+mkdocs-materialx = ">=10.2.3,<11"
+
+[tool.pixi.feature.docs.tasks]
+docs-serve = "properdocs serve"
+docs-build = "properdocs build --strict"
+
 [tool.pixi.environments]
-default = { features = ["dev"] }
+default = { features = ["dev", "docs"] }
 
 [tool.black]
 line-length = 80
