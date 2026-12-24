@@ -177,6 +177,37 @@ def _ssh_control_dir():
     return path
 
 
+def _ssh_control_path():
+    return os.path.join(_ssh_control_dir(), "cm-%C")
+
+
+def prime_ssh(target, persist=3600):
+    """Open an interactive ControlMaster that ssh_run() can reuse."""
+    cmd = [
+        "ssh",
+        "-o",
+        "ConnectTimeout=20",
+        "-o",
+        "ControlMaster=yes",
+        "-o",
+        "ControlPath=" + _ssh_control_path(),
+        "-o",
+        f"ControlPersist={int(persist)}",
+        "-f",
+        target,
+        "true",
+    ]
+    try:
+        proc = subprocess.run(cmd)
+    except FileNotFoundError:
+        raise RuntimeError("ssh not found in PATH")
+    if proc.returncode != 0:
+        raise RuntimeError(
+            f"ssh login to {target} failed (exit code {proc.returncode})"
+        )
+    return _ssh_control_path()
+
+
 def ssh_run(target, remote_cmd, timeout):
     cmd = [
         "ssh",
@@ -187,7 +218,7 @@ def ssh_run(target, remote_cmd, timeout):
         "-o",
         "ControlMaster=auto",
         "-o",
-        "ControlPath=" + os.path.join(_ssh_control_dir(), "cm-%C"),
+        "ControlPath=" + _ssh_control_path(),
         "-o",
         "ControlPersist=60",
         target,
@@ -204,6 +235,12 @@ def ssh_run(target, remote_cmd, timeout):
     if proc.returncode != 0:
         lines = (proc.stderr or proc.stdout).strip().splitlines()
         detail = lines[-1] if lines else f"exit code {proc.returncode}"
+        if "Permission denied" in detail:
+            detail += (
+                " (authentication failed: load your key with `ssh-add` or "
+                f"run with `--ssh-login`, e.g. `queueglass --target {target} "
+                "--ssh-login`)"
+            )
         raise RuntimeError(f"remote command failed on {target}: {detail}")
     return proc.stdout
 
@@ -697,6 +734,11 @@ def main(argv=None):
     ap.add_argument("--days", type=int, default=DEFAULT_DAYS)
     ap.add_argument("--full-every", type=int, default=DEFAULT_FULL_EVERY)
     ap.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT)
+    ap.add_argument(
+        "--ssh-login",
+        action="store_true",
+        help="authenticate interactively first and keep a ControlMaster open",
+    )
     ap.add_argument("--no-queue", action="store_true")
     ap.add_argument(
         "--once", action="store_true", help="run one cycle and exit"
@@ -716,6 +758,17 @@ def main(argv=None):
 
     if not args.target:
         ap.error("--target is required (unless --replay is used)")
+
+    if args.ssh_login:
+        try:
+            prime_ssh(args.target)
+        except RuntimeError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 1
+        print(
+            f"authenticated {args.target}; collector will reuse the ControlMaster",
+            flush=True,
+        )
 
     collector = Collector(
         target=args.target,
