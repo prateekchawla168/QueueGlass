@@ -44,23 +44,22 @@ uv run queueglass --target user@cluster-hostname
 
 This starts the collector thread and the dashboard; the terminal prints the
 URL with a per-session auth token (e.g.
-`http://127.0.0.1:8080/?token=...`). Opening it sets a session cookie; requests
-without the token or cookie get HTTP 401. Press Ctrl-C to stop both and clean up
+`http://127.0.0.1:8080/?token=...`).  Press Ctrl-C to stop both and clean up
 the temporary SSH control directory.
 
 Options:
 
-| flag | default | meaning |
-|---|---|---|
-| `--target` | (required) | SSH target, e.g. `user@cluster-hostname` |
-| `--cache-dir` | `cached` | directory for the on-disk caches |
-| `--interval` | `30` | seconds between collector queries (min 10, max 3600) |
-| `--days` | `3650` | accounting window queried with `sacct -S now-<days>days` |
-| `--full-every` | `60` | every Nth cycle does a full-window reconcile |
-| `--timeout` | `600` | ssh command timeout in seconds |
-| `--port` | `8080` | dashboard port |
-| `--address` | `127.0.0.1` | dashboard bind address |
-| `--ssh-login` | off | authenticate interactively (passphrase/TOTP) first and keep a `ControlMaster` open for the collector |
+| flag           | default     | meaning                                                                                              |
+| -------------- | ----------- | ---------------------------------------------------------------------------------------------------- |
+| `--target`     | (required)  | SSH target, e.g. `user@cluster-hostname`                                                             |
+| `--cache-dir`  | `cached`    | directory for the on-disk caches                                                                     |
+| `--interval`   | `30`        | seconds between collector queries (min 10, max 3600)                                                 |
+| `--days`       | `3650`      | accounting window queried with `sacct -S now-<days>days`                                             |
+| `--full-every` | `60`        | every Nth cycle does a full-window reconcile                                                         |
+| `--timeout`    | `600`       | ssh command timeout in seconds                                                                       |
+| `--port`       | `8080`      | dashboard port                                                                                       |
+| `--address`    | `127.0.0.1` | dashboard bind address                                                                               |
+| `--ssh-login`  | off         | authenticate interactively (passphrase/TOTP) first and keep a `ControlMaster` open for the collector |
 
 The collector and the dashboard can also run as separate processes:
 
