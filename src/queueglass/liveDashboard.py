@@ -24,6 +24,14 @@ AXIS_LINE = "#9ca3af"
 TOOLTIP_BG = "#1f2937"
 TOOLTIP_TEXT = "#f9fafb"
 
+RUNNING_MEASURES = (
+    ("Jobs", "jobs", "int", " jobs", "count"),
+    ("Core-hours", "core_hours", "float", " core-h", "sum"),
+    ("Runtime", "runtime_s", "duration", "", "sum"),
+    ("Peak RSS", "max_rss_mb", "memory", "", "max"),
+    ("CPUs", "alloc_cpus", "int", "", "sum"),
+)
+
 
 def configure(cache_dir):
     global CACHE_DIR
@@ -174,8 +182,12 @@ def _chart_options(panel, fmt_opts):
 def dashboard_page():
     cache_dir = CACHE_DIR
     data_path = parseData.data_path(cache_dir)
-    state = {"stamp": None, "ready": False}
+    state = {"stamp": None, "ready": False, "running_measure": "jobs"}
     dark_mode = ui.dark_mode(None)
+
+    def set_running_measure(value):
+        state["running_measure"] = value
+        refresh()
 
     def apply_theme(value):
         if value == "Dark":
@@ -196,7 +208,7 @@ def dashboard_page():
         "width: 320px"
     ):
         with ui.column().classes("w-full gap-2 p-3"):
-            ui.label("Collector").classes("text-lg font-semibold")
+            ui.label("QueueGlass Dashboard").classes("text-lg font-semibold")
             status_label = ui.label("").classes("text-xs whitespace-pre-line")
             interval_input = ui.number(
                 "Query interval (s)",
@@ -231,12 +243,13 @@ def dashboard_page():
 
             ui.separator().classes("dark:bg-neutral-700")
             ui.label("Formatting").classes("text-lg font-semibold")
-            ui.select(
-                ["Auto", "Light", "Dark"],
-                value="Auto",
-                label="Theme",
-                on_change=lambda event: apply_theme(event.value),
-            ).classes("w-full")
+            with ui.expansion("Theme").classes("w-full"):
+                with ui.row().classes("w-full gap-1 no-wrap"):
+                    for theme in ("Light", "System", "Dark"):
+                        ui.button(
+                            theme,
+                            on_click=lambda value=theme: apply_theme(value),
+                        ).classes("flex-1")
             with ui.expansion("Advanced controls").classes("w-full"):
                 memory_unit = ui.select(
                     ["GiB", "MiB"], value="GiB", label="Memory",
@@ -265,18 +278,65 @@ def dashboard_page():
             days_slider = ui.slider(min=1, max=1, step=1, value=1).classes("grow")
             days_slider.on("change", lambda: refresh())
         jobs_caption = ui.label("").classes("text-xs opacity-70")
-        with ui.row().classes("w-full gap-3 flex-wrap"):
-            metrics = {}
-            for name in (
-                "Jobs", "Running", "Pending", "Completed", "Failed",
-                "Core-hours", "Avg wait", "Avg runtime",
+        with ui.row().classes("w-full gap-4 items-stretch no-wrap"):
+            with ui.column().classes(
+                "flex-1 gap-2 border-r border-gray-300 dark:border-neutral-700 pr-4"
             ):
-                with ui.card().classes("min-w-[120px] dark:bg-neutral-800"):
-                    ui.label(name).classes(
-                        "text-[11px] uppercase tracking-wide opacity-70"
-                    )
-                    metrics[name] = ui.label("—").classes("text-xl font-bold")
-        panels_container = ui.column().classes("w-full gap-4")
+                ui.label("Jobs").classes("text-sm font-semibold")
+                with ui.row().classes("w-full gap-3 flex-wrap"):
+                    metrics = {}
+                    for name in (
+                        "Jobs",
+                        "Completed",
+                        "Failed",
+                        "Core-hours",
+                        "Avg wait",
+                        "Avg runtime",
+                    ):
+                        with ui.card().classes(
+                            "min-w-[120px] dark:bg-neutral-800"
+                        ):
+                            ui.label(name).classes(
+                                "text-[11px] uppercase tracking-wide opacity-70"
+                            )
+                            metrics[name] = ui.label("—").classes(
+                                "text-xl font-bold"
+                            )
+            with ui.column().classes("flex-1 gap-2"):
+                ui.label("Running / Pending").classes("text-sm font-semibold")
+                with ui.row().classes("w-full gap-3 flex-wrap"):
+                    active_metrics = {}
+                    for name in (
+                        "Running",
+                        "Pending",
+                        "Running core-hours",
+                        "Avg runtime (running)",
+                        "Avg wait (pending)",
+                    ):
+                        with ui.card().classes(
+                            "min-w-[120px] dark:bg-neutral-800"
+                        ):
+                            ui.label(name).classes(
+                                "text-[11px] uppercase tracking-wide opacity-70"
+                            )
+                            active_metrics[name] = ui.label("—").classes(
+                                "text-xl font-bold"
+                            )
+        with ui.row().classes("w-full gap-4 items-start no-wrap"):
+            with ui.column().classes("flex-1 gap-2"):
+                ui.label("Jobs past").classes("text-sm font-semibold")
+                panels_container = ui.column().classes("w-full gap-4")
+            with ui.column().classes("flex-1 gap-2"):
+                ui.label("Jobs running").classes("text-sm font-semibold")
+                with ui.row().classes("w-full gap-1 flex-wrap"):
+                    for label, key, *_rest in RUNNING_MEASURES:
+                        ui.button(
+                            label,
+                            on_click=lambda value=key: set_running_measure(
+                                value
+                            ),
+                        )
+                running_chart_container = ui.column().classes("w-full")
 
     def refresh():
         payload, stamp = _load(data_path)
@@ -284,6 +344,7 @@ def dashboard_page():
             title_label.text = "QueueGlass"
             subtitle_label.text = f"Waiting for the collector to write {data_path}"
             panels_container.clear()
+            running_chart_container.clear()
             return
         state["stamp"] = stamp
         meta = payload.get("meta") or {}
@@ -343,9 +404,15 @@ def dashboard_page():
         }
 
         summary = aggregateData.summary(filtered_jobs)
+        running_jobs = [
+            job for job in filtered_jobs if job.get("state_base") == "RUNNING"
+        ]
+        pending_jobs = [
+            job for job in filtered_jobs if job.get("state_base") == "PENDING"
+        ]
+        running_summary = aggregateData.summary(running_jobs)
+        pending_summary = aggregateData.summary(pending_jobs)
         metrics["Jobs"].text = formatData.fmt_int(summary["total"])
-        metrics["Running"].text = formatData.fmt_int(summary["running"])
-        metrics["Pending"].text = formatData.fmt_int(summary["pending"])
         metrics["Completed"].text = formatData.fmt_int(summary["completed"])
         metrics["Failed"].text = formatData.fmt_int(summary["failed"])
         metrics["Core-hours"].text = formatData.fmt_float(
@@ -357,6 +424,62 @@ def dashboard_page():
         metrics["Avg runtime"].text = formatData.fmt_duration(
             summary["avg_runtime_s"], duration_value
         )
+        active_metrics["Running"].text = formatData.fmt_int(
+            summary["running"]
+        )
+        active_metrics["Pending"].text = formatData.fmt_int(
+            summary["pending"]
+        )
+        active_metrics["Running core-hours"].text = formatData.fmt_float(
+            running_summary["core_hours"], digits_value
+        )
+        active_metrics["Avg runtime (running)"].text = formatData.fmt_duration(
+            running_summary["avg_runtime_s"], duration_value
+        )
+        active_metrics["Avg wait (pending)"].text = formatData.fmt_duration(
+            pending_summary["avg_wait_s"], duration_value
+        )
+
+        running_measure = state.get("running_measure", "jobs")
+        measure_specs = {
+            key: (label, kind, unit, agg)
+            for label, key, kind, unit, agg in RUNNING_MEASURES
+        }
+        label, kind, unit, agg = measure_specs.get(
+            running_measure, measure_specs["jobs"]
+        )
+        running_spec = {
+            "id": f"running__{running_measure}",
+            "label": f"{label} by Job name",
+            "dimension": "JobName",
+            "measure": running_measure,
+            "agg": agg,
+            "kind": "barh",
+            "measure_label": label,
+            "unit": unit,
+            "value_kind": kind,
+        }
+        running_points = aggregateData.group_by(
+            running_jobs,
+            "JobName",
+            running_measure,
+            agg=agg,
+            kind=kind,
+            limit=createPanelInventory.PANEL_LIMIT,
+            sort="value",
+        )
+        running_panel = createPanelInventory.panel_payload(
+            running_spec, running_points
+        )
+        running_chart_container.clear()
+        if not running_jobs:
+            with running_chart_container:
+                ui.label("No running jobs").classes("text-xs opacity-70")
+        else:
+            with running_chart_container:
+                ui.echart(_chart_options(running_panel, fmt_opts)).classes(
+                    "w-full"
+                ).style("height: 320px")
 
         inventory = createPanelInventory.load_or_build(
             cache_dir, filtered_jobs, filtered
