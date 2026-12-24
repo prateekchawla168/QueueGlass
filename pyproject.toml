@@ -1,6 +1,13 @@
 [project]
 authors = [{name = "Prateek Chawla", email = "p.chawla@fz-juelich.de"}]
-dependencies = []
+dependencies = [
+    "numpy>=2.5.5,<3",
+    "matplotlib>=3.11.2,<4",
+    "seaborn>=0.13.2,<0.14",
+    "pandas>=2.0",
+    "nicegui>=2.0",
+    "tables>=3.9",
+]
 name = "QueueGlass"
 requires-python = ">= 3.14"
 version = "0.1.0"
@@ -34,8 +41,6 @@ matplotlib = ">=3.11.2,<4"
 seaborn = ">=0.13.2,<0.14"
 pandas = ">=2.0"
 nicegui = ">=2.0"
-pytables = ">=3.9"
-black = ">=26.1.0,<27"
 
 [tool.pixi.feature.dev.dependencies]
 black = ">26.5"

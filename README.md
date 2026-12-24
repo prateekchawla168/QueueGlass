@@ -28,9 +28,6 @@ uv venv
 uv pip install -e .
 ```
 
-Runtime dependencies are declared under `[tool.pixi.dependencies]`, so with uv
-they must be installed separately.
-
 ## Run
 
 ### Pixi (recommended)
