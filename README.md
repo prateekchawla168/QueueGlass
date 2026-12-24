@@ -1,16 +1,16 @@
 # QueueGlass
 
 A live analytics dashboard for a user's Slurm jobs: a background collector pulls
-accounting data (`sacct`) and the live queue (`squeue`) over SSH, parses it into
-a JSON checkpoint, and a NiceGUI web app renders KPIs and configurable bar
-charts from it.
+accounting data (`sacct`) and the live queue (`squeue`) over SSH, and a NiceGUI web app renders KPIs and configurable charts from it.
 
 ## Requirements
 
 - Linux (tested with Python 3.14)
-- SSH key-based login to a Slurm login host (`ssh` runs with `BatchMode=yes`,
-  so no password/TOTP prompt; an authenticated `ControlMaster` is reused if one
-  is present)
+- SSH login to a Slurm login host: the collector runs `ssh` with
+  `BatchMode=yes`, so no password/TOTP prompt is possible while it is running.
+  Either load a passphrase-protected key into `ssh-agent` (`ssh-add ~/.ssh/<key>`)
+  or pass `--ssh-login` to authenticate interactively once; that opens a
+  `ControlMaster` which subsequent collector queries reuse
 - `sacct` and `squeue` on the remote `PATH` for non-interactive shells
 
 ## Install
@@ -60,6 +60,7 @@ Options:
 | `--timeout` | `600` | ssh command timeout in seconds |
 | `--port` | `8080` | dashboard port |
 | `--address` | `127.0.0.1` | dashboard bind address |
+| `--ssh-login` | off | authenticate interactively (passphrase/TOTP) first and keep a `ControlMaster` open for the collector |
 
 The collector and the dashboard can also run as separate processes:
 
@@ -73,7 +74,7 @@ pixi run queueglass-dashboard --cache-dir cached --port 8080
 
 Collector extras: `--once` runs a single cycle and exits; `--replay` re-runs
 parse and inventory on the last raw backup without touching SSH; `--no-queue`
-skips `squeue`.
+skips `squeue`; `--ssh-login` authenticates interactively first.
 
 
 ## Development
