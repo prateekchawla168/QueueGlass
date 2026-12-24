@@ -21,7 +21,7 @@ try:
 except ImportError:
     PickleSecurityWarning = None
 
-from slurmanalytics import createPanelInventory, parseData
+from queueglass import createPanelInventory, parseData
 
 _HAS_TRACK_TIMES = "track_times" in inspect.signature(pd.HDFStore.put).parameters
 
@@ -172,7 +172,7 @@ WIDTHS = {
 
 
 def _ssh_control_dir():
-    path = os.path.join(tempfile.gettempdir(), "slurm-analytics-ssh")
+    path = os.path.join(tempfile.gettempdir(), "queueglass-ssh")
     os.makedirs(path, exist_ok=True)
     return path
 

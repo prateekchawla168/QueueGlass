@@ -6,7 +6,7 @@ from datetime import datetime
 
 from nicegui import ui
 
-from slurmanalytics import (
+from queueglass import (
     aggregateData,
     createPanelInventory,
     filterData,
@@ -34,7 +34,7 @@ def run(host="127.0.0.1", port=8080):
     ui.run(
         host=host,
         port=port,
-        title="Slurm analytics",
+        title="QueueGlass",
         show=False,
         reload=False,
         dark=None,
@@ -258,7 +258,7 @@ def dashboard_page():
             ).classes("w-full")
 
     with ui.column().classes("w-full gap-4 p-4"):
-        title_label = ui.label("Slurm analytics").classes("text-2xl font-bold")
+        title_label = ui.label("QueueGlass").classes("text-2xl font-bold")
         subtitle_label = ui.label("").classes("text-xs opacity-70")
         with ui.row().classes("w-full items-center gap-4 no-wrap"):
             days_label = ui.label("Show last N days").classes("text-sm")
@@ -281,7 +281,7 @@ def dashboard_page():
     def refresh():
         payload, stamp = _load(data_path)
         if payload is None:
-            title_label.text = "Slurm analytics"
+            title_label.text = "QueueGlass"
             subtitle_label.text = f"Waiting for the collector to write {data_path}"
             panels_container.clear()
             return
@@ -290,7 +290,7 @@ def dashboard_page():
         jobs_all = payload.get("jobs") or []
         window_days = max(1, int(meta.get("days") or getSlurmData.DEFAULT_DAYS))
 
-        title_label.text = "Slurm analytics — " + str(payload.get("target") or "cluster")
+        title_label.text = "QueueGlass — " + str(payload.get("target") or "cluster")
 
         last_dt = parseData.parse_dt(meta.get("last_collect_at"))
         age = (datetime.now() - last_dt).total_seconds() if last_dt else None

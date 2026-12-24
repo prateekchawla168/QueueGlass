@@ -4645,5 +4645,5 @@ packages:
   size: 27263
   timestamp: 1763678249857
 - pypi: ./
-  name: slurmanalytics
+  name: queueglass
   requires_python: '>=3.14'

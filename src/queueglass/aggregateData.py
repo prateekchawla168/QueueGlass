@@ -1,6 +1,6 @@
 """Phase 3 — aggregate parsed jobs (pure functions, no I/O, no formatting)."""
 
-from slurmanalytics import parseData
+from queueglass import parseData
 
 
 def _numeric(value, kind="float"):

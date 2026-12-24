@@ -1,4 +1,4 @@
-# SlurmAnalytics
+# QueueGlass
 
 A live analytics dashboard for a user's Slurm jobs: a background collector pulls
 accounting data (`sacct`) and the live queue (`squeue`) over SSH, parses it into
@@ -22,7 +22,7 @@ pixi install
 ## Run
 
 ```bash
-pixi run slurm-analytics --target user@cluster-hostname
+pixi run queueglass --target user@cluster-hostname
 ```
 
 This starts the collector thread and the dashboard on
@@ -45,10 +45,10 @@ The collector and the dashboard can also run as separate processes:
 
 ```bash
 # collector loop only
-pixi run slurm-collector --target user@cluster-hostname --cache-dir cached
+pixi run queueglass-collector --target user@cluster-hostname --cache-dir cached
 
 # dashboard only (against an existing cache)
-pixi run slurm-dashboard --cache-dir cached --port 8080
+pixi run queueglass-dashboard --cache-dir cached --port 8080
 ```
 
 Collector extras: `--once` runs a single cycle and exits; `--replay` re-runs

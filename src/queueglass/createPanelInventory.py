@@ -15,7 +15,7 @@ try:
 except ImportError:
     PickleSecurityWarning = None
 
-from slurmanalytics import aggregateData, parseData
+from queueglass import aggregateData, parseData
 
 _HAS_TRACK_TIMES = "track_times" in inspect.signature(pd.HDFStore.put).parameters
 

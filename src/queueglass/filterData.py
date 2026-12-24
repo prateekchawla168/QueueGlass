@@ -2,7 +2,7 @@
 
 from datetime import datetime, timedelta
 
-from slurmanalytics import parseData
+from queueglass import parseData
 
 
 def filter_options(jobs):

@@ -5,7 +5,7 @@ import os
 import sys
 import threading
 
-from slurmanalytics import getSlurmData, liveDashboard
+from queueglass import getSlurmData, liveDashboard
 
 
 def main(argv=None):
